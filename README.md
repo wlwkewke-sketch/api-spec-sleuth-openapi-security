@@ -1,10 +1,10 @@
 # api-spec-sleuth
 
-[![CI](https://github.com/kayal-cyber/api-spec-sleuth/actions/workflows/ci.yml/badge.svg)](https://github.com/kayal-cyber/api-spec-sleuth/actions/workflows/ci.yml)
+[![CI](https://github.com/kayal-cyber/api-spec-sleuth-openapi-security/actions/workflows/ci.yml/badge.svg)](https://github.com/kayal-cyber/api-spec-sleuth-openapi-security/actions/workflows/ci.yml)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue)](https://www.python.org/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 [![Made by KAYAL](https://img.shields.io/badge/made%20by-KAYAL-0b7285)](https://github.com/kayal-cyber)
-[![GitHub stars](https://img.shields.io/github/stars/kayal-cyber/api-spec-sleuth?style=social)](https://github.com/kayal-cyber/api-spec-sleuth)
+[![GitHub stars](https://img.shields.io/github/stars/kayal-cyber/api-spec-sleuth-openapi-security?style=social)](https://github.com/kayal-cyber/api-spec-sleuth-openapi-security)
 
 > Turn a client's OpenAPI/Swagger spec into a prioritized pentest checklist in
 > one command. Offline: the tool reads the spec file and never calls the API.
@@ -67,14 +67,14 @@ matters because older enterprise specs still arrive in that format.
 With [pipx](https://pipx.pypa.io/) (recommended for CLI tools):
 
 ```bash
-pipx install git+https://github.com/kayal-cyber/api-spec-sleuth
+pipx install git+https://github.com/kayal-cyber/api-spec-sleuth-openapi-security
 ```
 
 Or from a clone:
 
 ```bash
-git clone https://github.com/kayal-cyber/api-spec-sleuth
-cd api-spec-sleuth
+git clone https://github.com/kayal-cyber/api-spec-sleuth-openapi-security
+cd api-spec-sleuth-openapi-security
 pip install .
 ```
 
@@ -288,6 +288,6 @@ MIT — see [LICENSE](LICENSE).
 
 ---
 
-If api-spec-sleuth helped you, please give it a star on GitHub to support the project: https://github.com/kayal-cyber/api-spec-sleuth
+If api-spec-sleuth helped you, please give it a star on GitHub to support the project: https://github.com/kayal-cyber/api-spec-sleuth-openapi-security
 
 Made by [KAYAL](https://github.com/kayal-cyber)

@@ -22,8 +22,8 @@ dev = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/kayal-cyber/api-spec-sleuth"
-Repository = "https://github.com/kayal-cyber/api-spec-sleuth"
+Homepage = "https://github.com/kayal-cyber/api-spec-sleuth-openapi-security"
+Repository = "https://github.com/kayal-cyber/api-spec-sleuth-openapi-security"
 
 [project.scripts]
 api-spec-sleuth = "api_spec_sleuth.cli:main"
