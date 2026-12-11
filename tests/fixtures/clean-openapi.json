@@ -1,0 +1,58 @@
+{
+  "openapi": "3.1.0",
+  "info": {"title": "Clean Example API", "version": "2.0.0"},
+  "servers": [{"url": "https://api.example.invalid/v1"}],
+  "security": [{"BearerAuth": []}],
+  "components": {
+    "securitySchemes": {
+      "BearerAuth": {"type": "http", "scheme": "bearer", "bearerFormat": "JWT"}
+    },
+    "schemas": {
+      "Preferences": {
+        "type": "object",
+        "properties": {
+          "theme": {"type": "string"},
+          "notifications": {"type": "boolean"}
+        }
+      }
+    }
+  },
+  "paths": {
+    "/profile": {
+      "get": {
+        "operationId": "getProfile",
+        "responses": {
+          "200": {"description": "ok"},
+          "401": {"description": "unauthenticated"},
+          "403": {"description": "forbidden"}
+        }
+      }
+    },
+    "/profile/preferences": {
+      "post": {
+        "operationId": "updatePreferences",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {"$ref": "#/components/schemas/Preferences"}
+            }
+          }
+        },
+        "responses": {
+          "200": {"description": "ok"},
+          "401": {"description": "unauthenticated"}
+        }
+      }
+    },
+    "/health": {
+      "get": {
+        "operationId": "healthCheck",
+        "responses": {
+          "200": {"description": "ok"},
+          "401": {"description": "unauthenticated"}
+        }
+      }
+    }
+  }
+}

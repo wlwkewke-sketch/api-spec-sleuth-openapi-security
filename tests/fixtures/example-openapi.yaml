@@ -1,0 +1,57 @@
+openapi: "3.0.3"
+info:
+  title: Example Accounts API
+  version: "1.2.0"
+servers:
+  - url: http://api.example.invalid/v1
+security:
+  - BearerAuth: []
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+paths:
+  /accounts:
+    get:
+      operationId: listAccounts
+      responses:
+        "200":
+          description: ok
+        "401":
+          description: unauthenticated
+    post:
+      operationId: createAccount
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+                role:
+                  type: string
+                balance:
+                  type: number
+      responses:
+        "201":
+          description: created
+  /accounts/{accountId}:
+    get:
+      operationId: getAccount
+      parameters:
+        - name: accountId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: ok
+        "401":
+          description: unauthenticated
+        "403":
+          description: forbidden

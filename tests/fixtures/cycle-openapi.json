@@ -1,0 +1,46 @@
+{
+  "openapi": "3.0.3",
+  "info": {"title": "Cyclic Example API", "version": "1.0.0"},
+  "servers": [{"url": "https://api.example.invalid/v1"}],
+  "security": [{"BearerAuth": []}],
+  "components": {
+    "securitySchemes": {
+      "BearerAuth": {"type": "http", "scheme": "bearer"}
+    },
+    "schemas": {
+      "Node": {
+        "type": "object",
+        "properties": {
+          "name": {"type": "string"},
+          "role": {"type": "string"},
+          "children": {
+            "type": "array",
+            "items": {"$ref": "#/components/schemas/Node"}
+          },
+          "peer": {"$ref": "#/components/schemas/AliasA"}
+        }
+      },
+      "AliasA": {"$ref": "#/components/schemas/AliasB"},
+      "AliasB": {"$ref": "#/components/schemas/AliasA"}
+    }
+  },
+  "paths": {
+    "/nodes": {
+      "post": {
+        "operationId": "createNode",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {"$ref": "#/components/schemas/Node"}
+            }
+          }
+        },
+        "responses": {
+          "201": {"description": "created"},
+          "401": {"description": "unauthenticated"}
+        }
+      }
+    }
+  }
+}

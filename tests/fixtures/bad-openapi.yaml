@@ -1,0 +1,205 @@
+openapi: "3.0.3"
+info:
+  title: Bad Example API
+  version: "1.0.0"
+servers:
+  - url: http://api.example.invalid/v1
+security:
+  - BearerAuth: []
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+    LegacyKey:
+      type: apiKey
+      in: query
+      name: api_key
+    BasicAuth:
+      type: http
+      scheme: basic
+  schemas:
+    User:
+      type: object
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        passwordHash:
+          type: string
+    UserCreate:
+      type: object
+      properties:
+        name:
+          type: string
+        role:
+          type: string
+        isAdmin:
+          type: boolean
+        balance:
+          type: number
+        tenantId:
+          type: string
+        internalRole:
+          type: string
+          readOnly: true
+        legacy:
+          $ref: "#/components/schemas/DoesNotExist"
+        metadata:
+          $ref: "https://schemas.example.invalid/meta.json"
+    AvatarUpload:
+      type: object
+      properties:
+        file:
+          type: string
+          format: binary
+        caption:
+          type: string
+paths:
+  /users:
+    get:
+      operationId: getUser
+      responses:
+        "200":
+          description: ok
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/User"
+        "401":
+          description: unauthenticated
+    post:
+      operationId: createUser
+      security:
+        - LegacyKey: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UserCreate"
+      responses:
+        "201":
+          description: created
+  /users/{userId}:
+    get:
+      operationId: getUser
+      parameters:
+        - name: userId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: ok
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/User"
+        "401":
+          description: unauthenticated
+        "403":
+          description: forbidden
+    delete:
+      operationId: deleteUser
+      parameters:
+        - name: userId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "204":
+          description: deleted
+        "403":
+          description: forbidden
+    trace:
+      operationId: traceUser
+      parameters:
+        - name: userId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: trace echo
+  /users/{userId}/avatar:
+    post:
+      operationId: uploadAvatar
+      deprecated: true
+      security:
+        - {}
+      parameters:
+        - name: userId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        content:
+          multipart/form-data:
+            schema:
+              $ref: "#/components/schemas/AvatarUpload"
+      responses:
+        "200":
+          description: ok
+  /admin/report:
+    get:
+      operationId: adminReport
+      security: []
+      responses:
+        "200":
+          description: ok
+  /search:
+    get:
+      security:
+        - UnknownScheme: []
+      parameters:
+        - name: q
+          in: query
+          required: true
+          schema:
+            type: string
+        - name: accessToken
+          in: query
+          schema:
+            type: string
+        - name: callbackUrl
+          in: query
+          schema:
+            type: string
+            format: uri
+        - name: identity
+          in: query
+          schema:
+            type: string
+        - name: valid
+          in: query
+          schema:
+            type: boolean
+      responses:
+        "200":
+          description: ok
+  /integrations:
+    post:
+      operationId: createIntegration
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                targetUrl:
+                  type: string
+                  format: uri
+                label:
+                  type: string
+      responses:
+        "201":
+          description: created
+        "401":
+          description: unauthenticated

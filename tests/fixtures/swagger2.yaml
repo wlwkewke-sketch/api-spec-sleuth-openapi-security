@@ -1,0 +1,100 @@
+swagger: "2.0"
+info:
+  title: Legacy Example API
+  version: "0.9.0"
+host: api.example.invalid
+basePath: /v1
+schemes:
+  - http
+consumes:
+  - application/json
+produces:
+  - application/json
+security:
+  - ApiKeyAuth: []
+securityDefinitions:
+  ApiKeyAuth:
+    type: apiKey
+    in: header
+    name: X-Api-Key
+definitions:
+  ItemCreate:
+    type: object
+    properties:
+      name:
+        type: string
+      role:
+        type: string
+      price:
+        type: number
+paths:
+  /items:
+    get:
+      operationId: listItems
+      responses:
+        "200":
+          description: ok
+        "401":
+          description: unauthenticated
+    post:
+      operationId: createItem
+      security: []
+      parameters:
+        - name: body
+          in: body
+          required: true
+          schema:
+            $ref: "#/definitions/ItemCreate"
+      responses:
+        "201":
+          description: created
+  /items/{itemId}:
+    get:
+      operationId: getItem
+      deprecated: true
+      security:
+        - NopeAuth: []
+      parameters:
+        - name: itemId
+          in: path
+          required: true
+          type: string
+      responses:
+        "200":
+          description: ok
+        "401":
+          description: unauthenticated
+  /items/{itemId}/photo:
+    post:
+      operationId: uploadItemPhoto
+      consumes:
+        - multipart/form-data
+      parameters:
+        - name: itemId
+          in: path
+          required: true
+          type: string
+        - name: photo
+          in: formData
+          type: file
+          required: true
+        - name: caption
+          in: formData
+          type: string
+      responses:
+        "200":
+          description: ok
+        "401":
+          description: unauthenticated
+  /legacy-search:
+    get:
+      parameters:
+        - name: q
+          in: query
+          required: true
+          type: string
+      responses:
+        "200":
+          description: ok
+        "401":
+          description: unauthenticated
