@@ -1043,3 +1043,247 @@ def test_inconsistent_path_is_api8_not_api5():
     hits = find(audit_fixture("bad-openapi.yaml"), "AUTH-INCONSISTENT-PATH")
     assert len(hits) == 1
     assert hits[0].owasp.startswith("API8:")
+
+
+# --- plural/compound forms of already-listed tokens ---------------------------
+
+def test_name_tokens_plural_and_compound_listed_forms():
+    assert name_tokens("roles") == ["role"]
+    assert name_tokens("userIds") == ["user", "id"]
+    assert name_tokens("userids") == ["user", "id"]
+    assert name_tokens("userUuids") == ["user", "uuid"]
+    assert name_tokens("apikey") == ["api", "key"]
+    assert name_tokens("apikeys") == ["api", "key"]
+    assert name_tokens("apiKeys") == ["api", "key"]
+    assert name_tokens("superUser") == ["superuser"]
+    # Harmless names that merely contain listed substrings stay whole.
+    assert name_tokens("description") == ["description"]
+    assert name_tokens("grid") == ["grid"]
+    assert name_tokens("guide") == ["guide"]
+    assert name_tokens("status") == ["status"]
+    assert name_tokens("address") == ["address"]
+    assert name_tokens("news") == ["news"]
+    assert name_tokens("series") == ["series"]
+    # Plurals beyond the reproduced set are not singularized.
+    assert name_tokens("balances") == ["balances"]
+    assert name_tokens("passwords") == ["passwords"]
+    assert name_tokens("privatekey") == ["privatekey"]
+
+
+def test_plural_compound_names_fire_same_rules_and_harmless_names_stay_clean():
+    schema = {"type": "object", "properties": {
+        "roles": {"type": "array"}, "userIds": {"type": "array"},
+        "superUser": {"type": "boolean"}}}
+    spec = _post_with_schema(schema)
+    spec["paths"]["/x"]["post"]["parameters"] = [
+        {"name": "userIds", "in": "query", "schema": {"type": "string"}},
+        {"name": "apikey", "in": "query", "schema": {"type": "string"}},
+    ]
+    findings = make_doc(spec)
+    mass = find(findings, "MASS-ASSIGNMENT", "POST /x")
+    assert len(mass) == 1 and mass[0].severity == "high"
+    joined = " ".join(mass[0].evidence)
+    assert "roles" in joined and "superUser" in joined
+    assert len(find(findings, "BODY-OBJECT-ID", "POST /x")) == 1
+    assert len(find(findings, "PARAM-OBJECT-ID", "POST /x")) == 1
+    assert len(find(findings, "PARAM-SENSITIVE-QUERY", "POST /x")) == 1
+
+    resp_spec = _get_spec(security=[{"BearerAuth": []}])
+    resp_spec["paths"]["/x"]["get"]["responses"] = {
+        "200": {"description": "ok", "content": {"application/json": {"schema": {
+            "type": "object", "properties": {
+                "apikey": {"type": "string"}, "apiKeys": {"type": "array"}}}}}},
+        "401": {"description": "no"},
+    }
+    resp_hits = find(make_doc(resp_spec), "RESP-SENSITIVE-FIELD", "GET /x")
+    assert len(resp_hits) == 1
+    assert len(find(make_doc(resp_spec), "RESP-SENSITIVE-FIELD")) == 1
+
+    harmless = _post_with_schema({"type": "object", "properties": {
+        "description": {"type": "string"}, "grid": {"type": "string"},
+        "guide": {"type": "string"}}})
+    harmless["paths"]["/x"]["post"]["parameters"] = [
+        {"name": "description", "in": "query", "schema": {"type": "string"}},
+        {"name": "grid", "in": "query", "schema": {"type": "string"}},
+    ]
+    assert find(make_doc(harmless), "MASS-ASSIGNMENT") == []
+    assert find(make_doc(harmless), "PARAM-OBJECT-ID") == []
+    assert find(make_doc(harmless), "PARAM-SENSITIVE-QUERY") == []
+    assert find(make_doc(harmless), "BODY-OBJECT-ID") == []
+
+
+def test_device_authorization_url_over_http_is_weak_scheme():
+    spec = _base_spec()
+    spec["openapi"] = "3.1.0"
+    spec["components"]["securitySchemes"] = {
+        "OAuth": {"type": "oauth2", "flows": {"deviceAuthorization": {
+            "deviceAuthorizationUrl": "http://idp.example.invalid/device",
+            "tokenUrl": "https://idp.example.invalid/token", "scopes": {}}}}}
+    spec["security"] = [{"OAuth": []}]
+    spec["paths"] = {"/me": {"get": {"operationId": "me", "security": [{"OAuth": []}],
+                 "responses": {"200": {"description": "ok"}, "401": {"description": "no"}}}}}
+    hits = find(make_doc(spec), "AUTH-WEAK-SCHEME")
+    assert len(hits) == 1 and hits[0].severity == "medium"
+    assert "deviceAuthorizationUrl" in hits[0].what
+
+
+def test_31_path_item_and_parameter_ref_siblings_are_applied():
+    spec = _base_spec()
+    spec["openapi"] = "3.1.0"
+    spec["security"] = [{"BearerAuth": []}]
+    spec["components"]["pathItems"] = {"Thing": {"get": {
+        "operationId": "getThing",
+        "responses": {"200": {"description": "ok"}, "401": {"description": "no"}}}}}
+    spec["paths"] = {"/things/{thingId}": {
+        "$ref": "#/components/pathItems/Thing",
+        "servers": [{"url": "http://api.example.invalid"}],
+        "parameters": [{"name": "thingId", "in": "path", "required": True,
+                        "schema": {"type": "string"}}]}}
+    findings = make_doc(spec)
+    http_hits = find(findings, "SERVER-HTTP")
+    assert len(http_hits) == 1
+    assert http_hits[0].location == "paths./things/{thingId}.servers"
+    assert find(findings, "PATH-PARAM-UNDECLARED") == []
+
+    spec["openapi"] = "3.0.0"  # 3.0 ignores $ref siblings, exactly as before
+    findings30 = make_doc(spec)
+    assert len(find(findings30, "PATH-PARAM-UNDECLARED")) == 1
+    assert find(findings30, "SERVER-HTTP") == []
+
+    param_spec = _base_spec()
+    param_spec["openapi"] = "3.1.0"
+    param_spec["security"] = [{"BearerAuth": []}]
+    param_spec["components"]["parameters"] = {
+        "Q": {"name": "q", "in": "query", "schema": {"type": "string"}}}
+    param_spec["paths"] = {"/x": {"get": {"operationId": "getX",
+        "parameters": [{"$ref": "#/components/parameters/Q", "deprecated": True}],
+        "responses": {"200": {"description": "ok"}, "401": {"description": "no"}}}}}
+    assert len(find(make_doc(param_spec), "PARAM-DEPRECATED", "GET /x")) == 1
+    param_spec["openapi"] = "3.0.0"
+    assert find(make_doc(param_spec), "PARAM-DEPRECATED") == []
+
+
+def test_not_schema_fields_are_not_writable_and_not_binary():
+    schema = {"type": "object",
+              "not": {"properties": {"role": {"type": "string"}}},
+              "if": {"properties": {"isAdmin": {"type": "boolean"}}}}
+    hits = find(make_doc(_post_with_schema(schema)), "MASS-ASSIGNMENT", "POST /x")
+    assert len(hits) == 1
+    joined = " ".join(hits[0].evidence)
+    assert "isAdmin" in joined
+    assert "role ($.not.role)" not in joined
+
+    binary_not = _post_with_schema({"not": {"type": "string", "format": "binary"}})
+    assert find(make_doc(binary_not), "FILE-UPLOAD") == []
+
+
+def test_auth_declared_severity_follows_readme_table():
+    # Global [] names no scheme, so its empty override is medium, not high.
+    spec = _get_spec(security=[])
+    spec["paths"]["/x"]["get"]["security"] = []
+    hits = find(make_doc(spec), "AUTH-EMPTY-OVERRIDE", "GET /x")
+    assert len(hits) == 1 and hits[0].severity == "medium"
+
+    spec = _get_spec(security=[{"BearerAuth": []}])
+    spec["paths"]["/x"]["get"]["security"] = []
+    hits = find(make_doc(spec), "AUTH-EMPTY-OVERRIDE", "GET /x")
+    assert len(hits) == 1 and hits[0].severity == "high"
+
+    # Root http server with a declared (but undefined) global scheme is high.
+    spec = _base_spec()
+    spec["servers"] = [{"url": "http://api.example.invalid"}]
+    spec["components"]["securitySchemes"] = {}
+    spec["security"] = [{"BearerAuth": []}]
+    spec["paths"] = {"/x": {"get": {"operationId": "getX",
+                 "responses": {"200": {"description": "ok"}, "401": {"description": "no"}}}}}
+    hits = find(make_doc(spec), "SERVER-HTTP")
+    assert len(hits) == 1 and hits[0].severity == "high"
+
+    # Swagger http with a global scheme reference but no definitions is high.
+    swagger = {
+        "swagger": "2.0", "info": {"title": "Old", "version": "1"},
+        "host": "api.example.invalid", "schemes": ["http"],
+        "securityDefinitions": {}, "security": [{"K": []}],
+        "paths": {"/ping": {"get": {"operationId": "ping",
+                  "responses": {"200": {"description": "ok"}, "401": {"description": "no"}}}}},
+    }
+    hits = find(make_doc(swagger), "SERVER-HTTP")
+    assert len(hits) == 1 and hits[0].severity == "high"
+
+    # Path/operation servers: a global security: [] does not drop the
+    # severity, because an operation may override the global requirement
+    # with its own. Servers carry no security of their own.
+    spec = _base_spec()
+    spec["components"]["securitySchemes"] = {}
+    spec["security"] = []
+    spec["servers"] = [{"url": "https://api.example.invalid"}]
+    spec["paths"] = {"/x": {
+        "servers": [{"url": "http://api.example.invalid"}],
+        "get": {"operationId": "getX", "security": [{"BearerAuth": []}],
+                "responses": {"200": {"description": "ok"}, "401": {"description": "no"}}}}}
+    hits = find(make_doc(spec), "SERVER-HTTP", "")
+    assert len(hits) == 1 and hits[0].severity == "high"
+
+    spec = _base_spec()
+    spec["components"]["securitySchemes"] = {}
+    spec["security"] = []
+    spec["paths"] = {"/x": {"get": {
+        "operationId": "getX", "security": [{"BearerAuth": []}],
+        "servers": [{"url": "http://api.example.invalid"}],
+        "responses": {"200": {"description": "ok"}, "401": {"description": "no"}}}}}
+    hits = find(make_doc(spec), "SERVER-HTTP", "GET /x")
+    assert len(hits) == 1 and hits[0].severity == "high"
+
+
+def test_external_ref_security_scheme_is_not_reported_undefined():
+    spec = _base_spec()
+    spec["components"]["securitySchemes"] = {
+        "BearerAuth": {"$ref": "https://schemas.example.invalid/scheme.json"}}
+    spec["security"] = [{"BearerAuth": []}]
+    spec["paths"] = {"/x": {"get": {"operationId": "getX",
+                 "security": [{"BearerAuth": []}],
+                 "responses": {"200": {"description": "ok"}, "401": {"description": "no"}}}}}
+    findings = make_doc(spec)
+    assert len(find(findings, "REF-EXTERNAL")) == 1
+    assert find(findings, "AUTH-UNDEFINED-SCHEME") == []
+
+
+def test_non_object_server_entries_are_malformed_not_silently_dropped():
+    root_spec = _get_spec(security=[{"BearerAuth": []}])
+    root_spec["servers"] = ["http://api.example.invalid"]
+    hits = find(make_doc(root_spec), "SPEC-NODE-MALFORMED")
+    assert len(hits) == 1
+    assert any("servers" in e for e in hits[0].evidence)
+    assert find(make_doc(root_spec), "SERVER-HTTP") == []
+
+    path_spec = _get_spec(security=[{"BearerAuth": []}])
+    path_spec["paths"]["/x"]["servers"] = ["http://api.example.invalid"]
+    hits = find(make_doc(path_spec), "SPEC-NODE-MALFORMED")
+    assert any("paths./x.servers" in e for e in hits[0].evidence)
+
+    op_spec = _get_spec(security=[{"BearerAuth": []}])
+    op_spec["paths"]["/x"]["get"]["servers"] = ["http://api.example.invalid"]
+    hits = find(make_doc(op_spec), "SPEC-NODE-MALFORMED")
+    assert any("paths./x.get.servers" in e for e in hits[0].evidence)
+
+    # An external $ref server is reported once, as REF-EXTERNAL, not also
+    # as a malformed node for the same dropped entry.
+    ext_spec = _get_spec(security=[{"BearerAuth": []}])
+    ext_spec["servers"] = [{"$ref": "https://schemas.example.invalid/server.json"}]
+    findings = make_doc(ext_spec)
+    assert len(find(findings, "REF-EXTERNAL")) == 1
+    assert find(findings, "SPEC-NODE-MALFORMED") == []
+
+    dangling_spec = _get_spec(security=[{"BearerAuth": []}])
+    dangling_spec["paths"]["/x"]["get"]["servers"] = [
+        {"$ref": "#/components/servers/Missing"}]
+    findings = make_doc(dangling_spec)
+    assert len(find(findings, "REF-UNRESOLVED")) == 1
+    assert find(findings, "SPEC-NODE-MALFORMED") == []
+
+    # A $ref that resolves to a non-object is still a malformed server.
+    bad_target_spec = _get_spec(security=[{"BearerAuth": []}])
+    bad_target_spec["servers"] = [{"$ref": "#/components/servers/Bad"}]
+    bad_target_spec["components"]["servers"] = {
+        "Bad": "http://api.example.invalid"}
+    assert len(find(make_doc(bad_target_spec), "SPEC-NODE-MALFORMED")) == 1

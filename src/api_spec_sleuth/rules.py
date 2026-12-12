@@ -66,6 +66,15 @@ COMPOUND_ID_PREFIXES = {
     "member", "employee", "role", "admin",
 }
 
+# Only the plural equivalences a reproduced miss proved are singularized:
+# ids/uuids (userIds, userUuids), roles, and keys (apiKeys, where the
+# camel split leaves a plural second token). Harmless words stay whole
+# (description, grid, guide, status, address).
+_PLURAL_TOKENS = {
+    "ids": "id", "uuids": "uuid",
+    "roles": "role", "keys": "key",
+}
+
 
 def name_tokens(name: str) -> list[str]:
     """Split a field/parameter name into whole tokens.
@@ -74,6 +83,8 @@ def name_tokens(name: str) -> list[str]:
     [identity]. Matching on whole tokens keeps ``id`` from firing on
     ``identity`` or ``valid``. Trailing digits are dropped (``admin123`` ->
     [admin]) and known lowercase compounds split (``userid`` -> [user, id]).
+    Plurals of listed tokens singularize (``roles`` -> [role],
+    ``userIds`` -> [user, id]) and the concatenated ``apikey`` splits.
     """
     tokens: list[str] = []
     for part in re.split(r"[^A-Za-z0-9]+", name):
@@ -84,13 +95,27 @@ def name_tokens(name: str) -> list[str]:
             match = re.fullmatch(r"([a-z]{2,})[0-9]+", token)
             if match:
                 token = match.group(1)
-            if token.endswith("uuid") and token[:-4] in COMPOUND_ID_PREFIXES:
-                tokens.extend([token[:-4], "uuid"])
-            elif token.endswith("id") and token[:-2] in COMPOUND_ID_PREFIXES:
-                tokens.extend([token[:-2], "id"])
+            if token in ("apikey", "apikeys"):
+                tokens.extend(["api", "key"])
+            elif token.endswith("uuids") and token[:-5] in COMPOUND_ID_PREFIXES:
+                tokens.extend([token[:-5], "uuid"])
+            elif token.endswith("ids") and token[:-3] in COMPOUND_ID_PREFIXES:
+                tokens.extend([token[:-3], "id"])
             else:
-                tokens.append(token)
-    return tokens
+                token = _PLURAL_TOKENS.get(token, token)
+                if token.endswith("uuid") and token[:-4] in COMPOUND_ID_PREFIXES:
+                    tokens.extend([token[:-4], "uuid"])
+                elif token.endswith("id") and token[:-2] in COMPOUND_ID_PREFIXES:
+                    tokens.extend([token[:-2], "id"])
+                else:
+                    tokens.append(token)
+    merged: list[str] = []
+    for token in tokens:
+        if merged and merged[-1] == "super" and token == "user":
+            merged[-1] = "superuser"
+        else:
+            merged.append(token)
+    return merged
 
 
 # Privilege/business fields a client should not normally set on itself.
@@ -242,7 +267,7 @@ def _walk_schema_fields(
                     )
                 )
     for key in (
-        "items", "additionalProperties", "contains", "not",
+        "items", "additionalProperties", "contains",
         "if", "then", "else", "propertyNames",
     ):
         child = resolved.get(key)
@@ -371,7 +396,7 @@ def _has_binary_schema(
             ):
                 return True
     for key in (
-        "items", "additionalProperties", "contains", "not",
+        "items", "additionalProperties", "contains",
         "if", "then", "else", "propertyNames",
     ):
         child = resolved.get(key)
@@ -441,6 +466,11 @@ def audit(doc: SpecDocument) -> list[Finding]:
     resolver = doc.resolver
     # Only OpenAPI 3.1 applies keywords sitting next to a $ref.
     honor_ref_siblings = doc.kind == "openapi3" and doc.version.startswith("3.1")
+    # Auth is declared when a scheme exists or a global requirement names
+    # one. A global security: [] names nothing, so it declares no auth.
+    global_scheme_names = _scheme_names(doc.global_security)
+    auth_declared = bool(doc.security_schemes) or bool(global_scheme_names)
+    unresolved_schemes = getattr(doc, "unresolved_security_schemes", set())
 
     def add(finding: Finding) -> None:
         findings.append(finding)
@@ -450,7 +480,7 @@ def audit(doc: SpecDocument) -> list[Finding]:
         for index, server in enumerate(doc.servers):
             url = _url_from_server(server)
             if url.lower().startswith("http://"):
-                severity = "high" if doc.security_schemes else "medium"
+                severity = "high" if auth_declared else "medium"
                 add(Finding(
                     rule_id="SERVER-HTTP", severity=severity,
                     owasp="API8:2023 Security Misconfiguration",
@@ -488,6 +518,10 @@ def audit(doc: SpecDocument) -> list[Finding]:
         for location, server in doc.path_servers:
             url = _url_from_server(server)
             if url.lower().startswith("http://"):
+                # Path servers carry no security of their own, and an
+                # operation below may override a global security: [] with
+                # its own requirement, so a global [] alone does not drop
+                # this to medium (the pre-existing rule).
                 severity = (
                     "high" if doc.security_schemes or doc.global_security_present else "medium"
                 )
@@ -524,7 +558,7 @@ def audit(doc: SpecDocument) -> list[Finding]:
                 ))
     elif doc.kind == "swagger2":
         if "http" in doc.swagger_schemes:
-            severity = "high" if doc.security_schemes else "medium"
+            severity = "high" if auth_declared else "medium"
             base = (
                 f"http://{doc.swagger_host}{doc.swagger_base_path}"
                 if doc.swagger_host
@@ -603,7 +637,8 @@ def audit(doc: SpecDocument) -> list[Finding]:
             if not flow_objects and flow_name:
                 flow_objects = [(flow_name, scheme)]  # Swagger 2.0: urls sit on the scheme
             for flow_label, flow_obj in flow_objects:
-                for url_key in ("authorizationUrl", "tokenUrl", "refreshUrl"):
+                for url_key in ("authorizationUrl", "tokenUrl", "refreshUrl",
+                                "deviceAuthorizationUrl"):
                     url_value = flow_obj.get(url_key)
                     if isinstance(url_value, str) and url_value.lower().startswith("http://"):
                         problems.append(("medium",
@@ -641,7 +676,10 @@ def audit(doc: SpecDocument) -> list[Finding]:
 
     # Global security referencing undefined schemes: report once, at spec level.
     if doc.global_security_present:
-        unknown = {n for n in _scheme_names(doc.global_security) if n not in doc.security_schemes}
+        unknown = {
+            n for n in _scheme_names(doc.global_security)
+            if n not in doc.security_schemes and n not in unresolved_schemes
+        }
         undefined = sorted(unknown)
         if undefined:
             add(Finding(
@@ -660,6 +698,9 @@ def audit(doc: SpecDocument) -> list[Finding]:
                 location="security",
             ))
 
+    # Operation servers: as for path servers, a global security: [] does
+    # not by itself prove this operation sends no credentials, because the
+    # operation may declare its own requirement over the global one.
     has_any_auth = bool(doc.security_schemes) or doc.global_security_present
 
     # --- per-operation rules --------------------------------------------------
@@ -697,7 +738,7 @@ def audit(doc: SpecDocument) -> list[Finding]:
             and isinstance(effective, list)
             and len(effective) == 0
         ):
-            severity = "high" if doc.global_security_present else "medium"
+            severity = "high" if global_scheme_names else "medium"
             add(Finding(
                 rule_id="AUTH-EMPTY-OVERRIDE", severity=severity,
                 owasp="API2:2023 Broken Authentication", title=("Operation opts out of "
@@ -791,7 +832,10 @@ def audit(doc: SpecDocument) -> list[Finding]:
 
         # Undefined schemes referenced by this operation's own security.
         if op.security_present and scheme_names:
-            undefined = sorted({n for n in scheme_names if n not in doc.security_schemes})
+            undefined = sorted(
+                {n for n in scheme_names
+                 if n not in doc.security_schemes and n not in unresolved_schemes}
+            )
             if undefined:
                 add(Finding(
                     rule_id="AUTH-UNDEFINED-SCHEME", severity="medium",

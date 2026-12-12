@@ -205,6 +205,9 @@ class SpecDocument:
     path_count: int = 0
     servers: list[dict[str, Any]] = field(default_factory=list)
     security_schemes: dict[str, dict[str, Any]] = field(default_factory=dict)
+    # Scheme names declared by $ref whose target could not be resolved
+    # (external or dangling). They are declared, so they are not undefined.
+    unresolved_security_schemes: set[str] = field(default_factory=set)
     global_security_present: bool = False
     global_security: list[Any] = field(default_factory=list)
     swagger_schemes: list[str] = field(default_factory=list)
@@ -241,6 +244,37 @@ def _as_bool(value: Any) -> bool:
     return value is True
 
 
+def _deref_with_ref_siblings(doc: SpecDocument, node: Any) -> Any:
+    """Resolve a node, applying $ref siblings only in OpenAPI 3.1.
+
+    In 3.1 (JSON Schema 2020-12) keywords next to $ref apply, with the
+    sibling winning over the target. In 3.0 and Swagger 2.0 siblings are
+    ignored, matching how schema properties are already handled.
+    """
+    resolved = doc.resolver.deref(node)
+    honor = doc.kind == "openapi3" and doc.version.startswith("3.1")
+    if honor and isinstance(node, dict) and "$ref" in node and isinstance(resolved, dict):
+        siblings = {key: value for key, value in node.items() if key != "$ref"}
+        if siblings:
+            return {**resolved, **siblings}
+    return resolved
+
+
+def _ref_already_reported(resolver: RefResolver, entry: Any) -> bool:
+    """True when entry is a $ref whose failure is already a REF-* finding.
+
+    A server entry that is a $ref to an external or missing target drops
+    out for that one cause, so it is not also malformed. A $ref that
+    resolves to a non-object has no such issue recorded and stays
+    malformed, like a plain non-object entry.
+    """
+    return (
+        isinstance(entry, dict)
+        and isinstance(entry.get("$ref"), str)
+        and entry["$ref"] in resolver.issues
+    )
+
+
 def _security_schemes(doc: SpecDocument) -> dict[str, dict[str, Any]]:
     schemes: dict[str, Any] = {}
     if doc.kind == "openapi3":
@@ -252,13 +286,15 @@ def _security_schemes(doc: SpecDocument) -> dict[str, dict[str, Any]]:
         resolved = doc.resolver.deref(scheme)
         if isinstance(resolved, dict):
             out[_safe_str(name)] = resolved
+        elif isinstance(scheme, dict) and "$ref" in scheme:
+            doc.unresolved_security_schemes.add(_safe_str(name))
     return out
 
 
 def _parameter_from(
     doc: SpecDocument, node: Any, *, location_prefix: str
 ) -> Parameter | None:
-    resolved = doc.resolver.deref(node)
+    resolved = _deref_with_ref_siblings(doc, node)
     if not isinstance(resolved, dict):
         return None
     schema = resolved.get("schema")
@@ -373,6 +409,8 @@ def build_document(raw: dict[str, Any]) -> SpecDocument:
             resolved = resolver.deref(server)
             if isinstance(resolved, dict):
                 doc.servers.append(resolved)
+            elif not _ref_already_reported(resolver, server):
+                doc.malformed_nodes.append("servers")
     elif kind == "swagger2":
         doc.swagger_host = _safe_str(raw.get("host", ""))
         doc.swagger_base_path = _safe_str(raw.get("basePath", ""))
@@ -385,7 +423,7 @@ def build_document(raw: dict[str, Any]) -> SpecDocument:
     def collect(items: dict[str, Any], source: str) -> None:
         for path, path_item_node in items.items():
             path_text = _safe_str(path)
-            path_item = resolver.deref(path_item_node)
+            path_item = _deref_with_ref_siblings(doc, path_item_node)
             if not isinstance(path_item, dict):
                 if not isinstance(path_item_node, dict):
                     doc.malformed_nodes.append(f"{source}.{path_text}")
@@ -396,6 +434,8 @@ def build_document(raw: dict[str, Any]) -> SpecDocument:
                     resolved = resolver.deref(server)
                     if isinstance(resolved, dict):
                         doc.path_servers.append((f"{source}.{path_text}.servers", resolved))
+                    elif not _ref_already_reported(resolver, server):
+                        doc.malformed_nodes.append(f"{source}.{path_text}.servers")
             for raw_method, op_node in path_item.items():
                 method = _safe_str(raw_method).strip().lower()
                 if method not in HTTP_METHODS:
@@ -425,11 +465,13 @@ def build_document(raw: dict[str, Any]) -> SpecDocument:
                                 )
                 op_servers = None
                 if kind == "openapi3" and isinstance(op_raw.get("servers"), list):
-                    op_servers = [
-                        s
-                        for s in (resolver.deref(item) for item in op_raw["servers"])
-                        if isinstance(s, dict)
-                    ]
+                    op_servers = []
+                    for item in op_raw["servers"]:
+                        resolved = resolver.deref(item)
+                        if isinstance(resolved, dict):
+                            op_servers.append(resolved)
+                        elif not _ref_already_reported(resolver, item):
+                            doc.malformed_nodes.append(f"{prefix}.servers")
                 consumes = (
                     [_safe_str(c) for c in _as_list(op_raw.get("consumes"))] or global_consumes
                 )
