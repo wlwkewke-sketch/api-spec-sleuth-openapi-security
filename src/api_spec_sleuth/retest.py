@@ -21,6 +21,7 @@ leads stay in the normal findings list unchanged.
 
 from __future__ import annotations
 
+import codecs
 import json
 from collections import Counter, defaultdict, deque
 from dataclasses import dataclass, field
@@ -28,7 +29,13 @@ from pathlib import Path
 from typing import Any
 
 from api_spec_sleuth.rules import SEVERITY_RANK, Finding, audit
-from api_spec_sleuth.spec import MAX_SPEC_BYTES, SpecParseError, build_document, load_document
+from api_spec_sleuth.spec import (
+    MAX_SPEC_BYTES,
+    SpecParseError,
+    _safe_str,
+    build_document,
+    load_document,
+)
 
 SEVERITY_ORDER = ("info", "low", "medium", "high", "critical")
 
@@ -79,27 +86,27 @@ def _finding_from_dict(item: Any, index: int) -> Finding:
     rule_id = item.get("rule_id")
     if not isinstance(rule_id, str) or not rule_id.strip():
         raise BaselineError(f"baseline findings entry {index} has no rule_id")
-    severity = str(item.get("severity", "info")).lower()
+    severity = _safe_str(item.get("severity", "info")).lower()
     if severity not in SEVERITY_RANK:
         severity = "info"
     raw_evidence = item.get("evidence")
     if isinstance(raw_evidence, list):
-        evidence = [str(entry) for entry in raw_evidence]
+        evidence = [_safe_str(entry) for entry in raw_evidence]
     elif raw_evidence is None:
         evidence = []
     else:
-        evidence = [str(raw_evidence)]
+        evidence = [_safe_str(raw_evidence)]
     return Finding(
         rule_id=rule_id,
         severity=severity,
-        owasp=str(item.get("owasp") or ""),
-        title=str(item.get("title") or rule_id),
-        what=str(item.get("what") or ""),
-        why=str(item.get("why") or ""),
-        remediation=str(item.get("remediation") or ""),
-        test_action=str(item.get("test_action") or ""),
-        location=str(item.get("location") or ""),
-        operation=str(item.get("operation") or ""),
+        owasp=_safe_str(item.get("owasp") or ""),
+        title=_safe_str(item.get("title") or rule_id),
+        what=_safe_str(item.get("what") or ""),
+        why=_safe_str(item.get("why") or ""),
+        remediation=_safe_str(item.get("remediation") or ""),
+        test_action=_safe_str(item.get("test_action") or ""),
+        location=_safe_str(item.get("location") or ""),
+        operation=_safe_str(item.get("operation") or ""),
         evidence=evidence,
     )
 
@@ -114,12 +121,20 @@ def load_baseline_findings(path: str | Path) -> list[Finding]:
     if size > MAX_SPEC_BYTES:
         raise BaselineError(f"baseline findings file is too large ({size} bytes)")
     try:
-        text = spec_path.read_text(encoding="utf-8-sig")
-    except (OSError, UnicodeDecodeError) as exc:
+        raw_bytes = spec_path.read_bytes()
+    except OSError as exc:
+        raise BaselineError(f"cannot read baseline findings file: {exc}") from exc
+    try:
+        if raw_bytes.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
+            text = raw_bytes.decode("utf-16")
+        else:
+            text = raw_bytes.decode("utf-8-sig")
+    except UnicodeDecodeError as exc:
         raise BaselineError(f"cannot read baseline findings file: {exc}") from exc
     try:
         payload = json.loads(text)
-    except (json.JSONDecodeError, RecursionError) as exc:
+    except (ValueError, RecursionError) as exc:
+        # ValueError covers JSONDecodeError and integers with too many digits.
         raise BaselineError(
             "baseline findings file is not valid JSON; save one with "
             f"'api-spec-sleuth SPEC --json -o baseline.json' ({exc})"

@@ -9,7 +9,7 @@ from typing import Any
 
 from api_spec_sleuth import __version__
 from api_spec_sleuth.rules import SEVERITY_RANK, Finding
-from api_spec_sleuth.spec import SpecDocument
+from api_spec_sleuth.spec import SpecDocument, _safe_str
 
 
 def _clean(text: object) -> str:
@@ -18,7 +18,7 @@ def _clean(text: object) -> str:
     # cannot inject terminal escapes or fake report lines. JSON output keeps
     # the original values; json.dumps escapes controls there.
     cleaned = []
-    for char in str(text):
+    for char in _safe_str(text):
         code = ord(char)
         if (
             code < 32
@@ -45,7 +45,12 @@ def _by_severity(findings: list[Finding]) -> dict[str, int]:
 
 def _owasp_sort_key(category: str) -> tuple[int, str]:
     match = re.match(r"API(\d+)", category)
-    return (int(match.group(1)) if match else 999, category)
+    digits = match.group(1) if match else ""
+    # int() of a digit string with thousands of digits raises ValueError, so
+    # judge by significant digits: leading zeros do not make a value huge.
+    significant = (digits.lstrip("0") or "0") if digits else ""
+    number = int(significant) if significant and len(significant) <= 9 else 999
+    return (number, category)
 
 
 def _by_owasp(findings: list[Finding]) -> dict[str, int]:

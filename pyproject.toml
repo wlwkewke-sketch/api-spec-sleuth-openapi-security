@@ -11,6 +11,18 @@ license = { text = "MIT" }
 requires-python = ">=3.11"
 authors = [{ name = "kayal-cyber" }]
 keywords = ["security", "pentest", "openapi", "swagger", "api-security", "cli"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Environment :: Console",
+    "Intended Audience :: Information Technology",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Security",
+]
 dependencies = [
     "PyYAML>=6.0",
 ]
@@ -19,11 +31,13 @@ dependencies = [
 dev = [
     "pytest>=8.0",
     "ruff>=0.6.0",
+    "hypothesis>=6.100",
 ]
 
 [project.urls]
 Homepage = "https://github.com/kayal-cyber/api-spec-sleuth-openapi-security"
 Repository = "https://github.com/kayal-cyber/api-spec-sleuth-openapi-security"
+Issues = "https://github.com/kayal-cyber/api-spec-sleuth-openapi-security/issues"
 
 [project.scripts]
 api-spec-sleuth = "api_spec_sleuth.cli:main"

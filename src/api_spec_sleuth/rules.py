@@ -18,6 +18,8 @@ from api_spec_sleuth.spec import (
     Parameter,
     RefResolver,
     SpecDocument,
+    _safe_repr,
+    _safe_str,
 )
 
 SEVERITY_RANK = {"info": 0, "low": 1, "medium": 2, "high": 3, "critical": 4}
@@ -124,7 +126,7 @@ def _scheme_names(security: list[Any] | None) -> list[str]:
     names: list[str] = []
     for entry in security or []:
         if isinstance(entry, dict):
-            names.extend(str(key) for key in entry.keys())
+            names.extend(_safe_str(key) for key in entry.keys())
     return names
 
 
@@ -210,7 +212,7 @@ def _walk_schema_fields(
     props = resolved.get("properties")
     if isinstance(props, dict):
         for prop_name, prop_schema in props.items():
-            prop_path = f"{path}.{prop_name}"
+            prop_path = f"{path}.{_safe_str(prop_name)}"
             target = prop_schema
             # OpenAPI 3.1 (JSON Schema 2020-12) applies keywords next to $ref;
             # in 3.0 and Swagger 2.0 those siblings are ignored, so a sibling
@@ -226,7 +228,7 @@ def _walk_schema_fields(
                 stored = effective
                 if prop_readonly and effective.get("readOnly") is not True:
                     stored = {**effective, "readOnly": True}
-                results.append((prop_path, str(prop_name), stored))
+                results.append((prop_path, _safe_str(prop_name), stored))
                 results.extend(
                     _walk_schema_fields(
                         resolver,
@@ -288,14 +290,14 @@ def _walk_schema_fields(
                         }
                 if isinstance(target, dict):
                     effective = {**target, **entry_siblings} if entry_siblings else target
-                    entry_path = f"{path}.{key}.{entry_name}"
+                    entry_path = f"{path}.{key}.{_safe_str(entry_name)}"
                     entry_readonly = (
                         inherited_readonly or effective.get("readOnly") is True
                     )
                     stored = effective
                     if entry_readonly and effective.get("readOnly") is not True:
                         stored = {**effective, "readOnly": True}
-                    results.append((entry_path, str(entry_name), stored))
+                    results.append((entry_path, _safe_str(entry_name), stored))
                     results.extend(
                         _walk_schema_fields(
                             resolver,
@@ -333,7 +335,7 @@ def _follow_ref(
 def _is_binary_schema(schema: dict[str, Any]) -> bool:
     # format: binary is an octet stream. format: byte is base64 text in JSON,
     # not a file upload, so it deliberately does not count here.
-    return str(schema.get("format", "")).strip().lower() == "binary"
+    return _safe_str(schema.get("format", "")).strip().lower() == "binary"
 
 
 def _has_binary_schema(
@@ -400,12 +402,14 @@ def _has_binary_schema(
 
 
 def _url_from_server(server: dict[str, Any]) -> str:
-    url = str(server.get("url", "") or "")
+    url = _safe_str(server.get("url", "") or "")
     variables = server.get("variables")
     if isinstance(variables, dict):
         for var_name, var_obj in variables.items():
-            default = str((var_obj or {}).get("default", "")) if isinstance(var_obj, dict) else ""
-            url = url.replace("{" + str(var_name) + "}", default)
+            default = (
+                _safe_str((var_obj or {}).get("default", "")) if isinstance(var_obj, dict) else ""
+            )
+            url = url.replace("{" + _safe_str(var_name) + "}", default)
     return url
 
 
@@ -413,7 +417,7 @@ def _scheme_unspecified(server: dict[str, Any]) -> bool:
     """True when the scheme is a template variable without an http(s) default
     (or the server has no url at all), so the transport cannot be pinned from
     the document. A relative url inherits the host scheme and stays quiet."""
-    raw_url = str(server.get("url", "") or "")
+    raw_url = _safe_str(server.get("url", "") or "")
     if not raw_url:
         return True
     if "://" not in raw_url:
@@ -424,7 +428,7 @@ def _scheme_unspecified(server: dict[str, Any]) -> bool:
         return False
     variables = server.get("variables")
     var_obj = variables.get(match.group(1)) if isinstance(variables, dict) else None
-    default = str(var_obj.get("default", "")) if isinstance(var_obj, dict) else ""
+    default = _safe_str(var_obj.get("default", "")) if isinstance(var_obj, dict) else ""
     return default.strip().lower() not in ("http", "https")
 
 
@@ -474,7 +478,7 @@ def audit(doc: SpecDocument) -> list[Finding]:
                     why=("Clients built from this spec may fall back to plain HTTP, and "
                         "testers cannot tell from the document whether cleartext is "
                         "expected."),
-                    evidence=[f"servers[{index}] = {server.get('url')!r}"],
+                    evidence=[f"servers[{index}] = {_safe_repr(server.get('url'))}"],
                     remediation=("Give the scheme variable an https default, or write "
                         "the https URL directly."),
                     test_action=("Instantiate the server template the way a client builder "
@@ -511,7 +515,7 @@ def audit(doc: SpecDocument) -> list[Finding]:
                         "without an https default, or declares no url."),
                     why=("Path item servers replace the root servers, so an unpinned "
                         "scheme here decides the transport for every operation below."),
-                    evidence=[f"{location} = {server.get('url')!r}"],
+                    evidence=[f"{location} = {_safe_repr(server.get('url'))}"],
                     remediation=("Give the scheme variable an https default, or write "
                         "the https URL directly."),
                     test_action=("Instantiate the server template the way a client builder "
@@ -561,19 +565,20 @@ def audit(doc: SpecDocument) -> list[Finding]:
 
     # --- security scheme rules ----------------------------------------------
     for name, scheme in sorted(doc.security_schemes.items()):
-        stype = str(scheme.get("type", "")).lower()
+        stype = _safe_str(scheme.get("type", "")).lower()
         where = (
             f"securitySchemes.{name}"
             if doc.kind == "openapi3"
             else f"securityDefinitions.{name}"
         )
         problems: list[tuple[str, str, str]] = []  # (severity, what, why)
-        if stype == "apikey" and str(scheme.get("in", "")).lower() == "query":
+        if stype == "apikey" and _safe_str(scheme.get("in", "")).lower() == "query":
             problems.append(("medium",
-                f"API key {name!r} is passed in the query string (name={scheme.get('name')!r}).",
+                f"API key {name!r} is passed in the query string "
+                f"(name={_safe_repr(scheme.get('name'))}).",
                 ("Query strings land in access logs, proxy logs, browser history, and analytics. "
                     "Anyone with a log line gets the key.")))
-        if stype == "http" and str(scheme.get("scheme", "")).lower() == "basic":
+        if stype == "http" and _safe_str(scheme.get("scheme", "")).lower() == "basic":
             problems.append(("low",
                 f"Scheme {name!r} is HTTP Basic authentication.",
                 ("Basic auth sends credentials on every request (base64 is not encryption) and "
@@ -581,7 +586,7 @@ def audit(doc: SpecDocument) -> list[Finding]:
                     "short-lived credentials.")))
         if stype == "oauth2":
             flows = scheme.get("flows") if isinstance(scheme.get("flows"), dict) else {}
-            flow_name = str(scheme.get("flow", "")).lower()  # Swagger 2.0
+            flow_name = _safe_str(scheme.get("flow", "")).lower()  # Swagger 2.0
             if "implicit" in flows or flow_name == "implicit":
                 problems.append(("medium",
                     f"OAuth2 scheme {name!r} enables the implicit flow.",
@@ -593,7 +598,7 @@ def audit(doc: SpecDocument) -> list[Finding]:
                     ("Password flow ties the client to raw user passwords and is deprecated in "
                         "OAuth 2.1. Prefer authorization code with PKCE.")))
             flow_objects: list[tuple[str, dict[str, Any]]] = [
-                (str(fn), fo) for fn, fo in flows.items() if isinstance(fo, dict)
+                (_safe_str(fn), fo) for fn, fo in flows.items() if isinstance(fo, dict)
             ]
             if not flow_objects and flow_name:
                 flow_objects = [(flow_name, scheme)]  # Swagger 2.0: urls sit on the scheme
@@ -625,7 +630,7 @@ def audit(doc: SpecDocument) -> list[Finding]:
                     f"{name}"),
                 what=" ".join(p[1] for p in problems),
                 why=" ".join(p[2] for p in problems),
-                evidence=[f"{where} = {scheme!r}"],
+                evidence=[f"{where} = {_safe_repr(scheme)}"],
                 remediation=("Move API keys to a header, drop implicit/password flows in favour "
                     "of authorization code with PKCE, avoid Basic auth where a token "
                     "scheme works, and serve every OAuth/OpenID Connect endpoint over HTTPS."),
@@ -647,7 +652,7 @@ def audit(doc: SpecDocument) -> list[Finding]:
                     f"declared."),
                 why=("Clients and testers cannot tell how to authenticate, and the mismatch often "
                     "means the documented auth is not what the server enforces."),
-                evidence=[f"security = {doc.global_security!r}"],
+                evidence=[f"security = {_safe_repr(doc.global_security)}"],
                 remediation=("Declare every referenced scheme under securitySchemes (OpenAPI 3) or "
                     "securityDefinitions (Swagger 2.0), or remove the stale reference."),
                 test_action=("Call an operation with and without credentials and compare against "
@@ -701,9 +706,10 @@ def audit(doc: SpecDocument) -> list[Finding]:
                     "for this operation."),
                 why=("An empty security list overrides any global requirement. If the server "
                     "honours it, anyone can call this operation with no credentials at all."),
-                evidence=[f"{location_prefix}.security = []"] + ([(f"global security = "
-                    f"{doc.global_security!r}")] if doc.global_security_present else [("no global "
-                        "security declared")]),
+                evidence=[f"{location_prefix}.security = []"] + (
+                    [(f"global security = {_safe_repr(doc.global_security)}")]
+                    if doc.global_security_present else [("no global security declared")]
+                ),
                 remediation=("Remove the security: [] override unless the endpoint is deliberately "
                     "public. For deliberately public endpoints, keep the override and document why "
                     "it is safe unauthenticated."),
@@ -738,7 +744,7 @@ def audit(doc: SpecDocument) -> list[Finding]:
                 )
                 missing_evidence = [
                     f"{location_prefix}.security is absent",
-                    f"root security = {doc.global_security!r}",
+                    f"root security = {_safe_repr(doc.global_security)}",
                 ]
             else:
                 missing_what = (
@@ -774,7 +780,7 @@ def audit(doc: SpecDocument) -> list[Finding]:
                 why=("With [{}] or [{Scheme}, {}] the server must serve the operation both ways. "
                     "Anything the authenticated variant returns or allows may also be reachable "
                     "anonymously, and the two variants often differ in data exposure."),
-                evidence=[f"{location_prefix}.security = {effective!r}"],
+                evidence=[f"{location_prefix}.security = {_safe_repr(effective)}"],
                 remediation=("Decide whether the endpoint is public or authenticated. If it must "
                     "serve anonymous callers, strip the anonymous variant down to non-sensitive "
                     "behaviour and document the difference."),
@@ -795,7 +801,7 @@ def audit(doc: SpecDocument) -> list[Finding]:
                         f"declares."),
                     why=("The required credential cannot be constructed from the document, which "
                         "usually means the documented requirement is stale or unenforced."),
-                    evidence=[f"{location_prefix}.security = {effective!r}"],
+                    evidence=[f"{location_prefix}.security = {_safe_repr(effective)}"],
                     remediation=("Declare the schemes or correct the requirement to a declared "
                         "scheme."),
                     test_action=("Try each declared scheme and no scheme; record which credential, "
@@ -805,7 +811,7 @@ def audit(doc: SpecDocument) -> list[Finding]:
 
         # Authed operation that never documents an auth failure.
         if scheme_names and not _has_optional_empty(effective):
-            response_keys = {str(k).strip().lower() for k in op.responses.keys()}
+            response_keys = {_safe_str(k).strip().lower() for k in op.responses.keys()}
             # Only a literal 401/403, a default, or the 4XX range wildcard
             # documents an auth failure. A lone 422 (validation) or 404 does
             # not: matching every 4xx code would hide exactly the gap this
@@ -817,7 +823,7 @@ def audit(doc: SpecDocument) -> list[Finding]:
                 # Collected and reported once after the loop: specs built by
                 # frameworks routinely document only success responses, and
                 # one low finding per operation buries every real finding.
-                declared = ", ".join(sorted(str(k) for k in op.responses.keys())) or "none"
+                declared = ", ".join(sorted(_safe_str(k) for k in op.responses.keys())) or "none"
                 no_auth_doc_ops.append((label, declared))
 
         # Operation-level HTTP servers on OpenAPI 3.
@@ -845,7 +851,7 @@ def audit(doc: SpecDocument) -> list[Finding]:
                         "variable without an https default, or declares no url."),
                     why="Credentials sent to this operation may cross the network in cleartext.",
                     evidence=[
-                        f"{location_prefix}.servers url = {s.get('url')!r}"
+                        f"{location_prefix}.servers url = {_safe_repr(s.get('url'))}"
                         for s in op.servers if _scheme_unspecified(s)
                     ],
                     remediation="Use an https:// server URL for this operation.",
@@ -1220,7 +1226,7 @@ def audit(doc: SpecDocument) -> list[Finding]:
                     resolver, schema, honor_ref_siblings=honor_ref_siblings
                 ):
                     if _is_response_sensitive(field_name, field_schema):
-                        item = f"{field_name} (response {status})"
+                        item = f"{field_name} (response {_safe_str(status)})"
                         if item not in response_fields:
                             response_fields.append(item)
         if response_fields:

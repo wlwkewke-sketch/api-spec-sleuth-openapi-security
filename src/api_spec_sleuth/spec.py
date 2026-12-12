@@ -26,6 +26,22 @@ class SpecParseError(ValueError):
     """Raised when a file cannot be parsed into a mapping at all."""
 
 
+def _safe_str(value: Any) -> str:
+    # Spec values are untrusted: str() of a deeply nested container raises
+    # RecursionError, and of an integer with too many digits raises ValueError.
+    try:
+        return str(value)
+    except (RecursionError, ValueError):
+        return f"<{type(value).__name__}>"
+
+
+def _safe_repr(value: Any) -> str:
+    try:
+        return repr(value)
+    except (RecursionError, ValueError):
+        return f"<{type(value).__name__}>"
+
+
 @dataclass
 class RefIssue:
     ref: str
@@ -64,13 +80,13 @@ class RefResolver:
             segment = unquote(raw_segment).replace("~1", "/").replace("~0", "~")
             if isinstance(node, dict) and segment in node:
                 node = node[segment]
-            elif (
-                isinstance(node, list)
-                and segment.isascii()
-                and segment.isdigit()
-                and int(segment) < len(node)
-            ):
-                node = node[int(segment)]
+            elif isinstance(node, list) and segment.isascii() and segment.isdigit():
+                # int() of a segment with thousands of digits raises ValueError.
+                digits = segment.lstrip("0") or "0"
+                if len(digits) > 18 or int(digits) >= len(node):
+                    self._record(ref, "unresolved", f"no target for $ref {ref!r}")
+                    return None, "unresolved"
+                node = node[int(digits)]
             else:
                 self._record(ref, "unresolved", f"no target for $ref {ref!r}")
                 return None, "unresolved"
@@ -124,10 +140,11 @@ def load_document(path: str | Path) -> dict[str, Any]:
         raise SpecParseError("spec file is empty")
     try:
         data = json.loads(text)
-    except (json.JSONDecodeError, RecursionError):
+    except (ValueError, RecursionError):
+        # ValueError covers JSONDecodeError and integers with too many digits.
         try:
             data = yaml.safe_load(text)
-        except (yaml.YAMLError, RecursionError) as exc:
+        except (yaml.YAMLError, ValueError, RecursionError) as exc:
             raise SpecParseError(f"cannot parse spec as JSON or YAML: {exc}") from exc
     if not isinstance(data, dict):
         raise SpecParseError(
@@ -234,7 +251,7 @@ def _security_schemes(doc: SpecDocument) -> dict[str, dict[str, Any]]:
     for name, scheme in schemes.items():
         resolved = doc.resolver.deref(scheme)
         if isinstance(resolved, dict):
-            out[str(name)] = resolved
+            out[_safe_str(name)] = resolved
     return out
 
 
@@ -253,17 +270,17 @@ def _parameter_from(
             if isinstance(media_schema, dict):
                 schema = media_schema
                 break
-    raw_location = str(resolved.get("in", "")).strip()
+    raw_location = _safe_str(resolved.get("in", "")).strip()
     # Swagger 2.0 spells this one location in camelCase; keep that spelling
     # so the formData checks in rules.py can match it.
     location = "formData" if raw_location.lower() == "formdata" else raw_location.lower()
     return Parameter(
-        name=str(resolved.get("name", "")),
+        name=_safe_str(resolved.get("name", "")),
         location=location,
         required=_as_bool(resolved.get("required")),
         deprecated=_as_bool(resolved.get("deprecated")),
         schema=schema if isinstance(schema, dict) else None,
-        param_type=str(resolved.get("type", "")),
+        param_type=_safe_str(resolved.get("type", "")),
         raw=resolved,
     )
 
@@ -298,14 +315,14 @@ def _request_schemas(
         body = doc.resolver.deref(op_raw.get("requestBody"))
         if isinstance(body, dict):
             for media_type, media_obj in _as_dict(body.get("content")).items():
-                media_types.append(str(media_type))
+                media_types.append(_safe_str(media_type))
                 schema = _as_dict(media_obj).get("schema")
                 if schema is not None:
                     schemas.append(
                         RequestSchema(
-                            location=f"{prefix}.requestBody.content.{media_type}.schema",
+                            location=f"{prefix}.requestBody.content.{_safe_str(media_type)}.schema",
                             schema=schema,
-                            media_type=str(media_type),
+                            media_type=_safe_str(media_type),
                         )
                     )
     else:  # swagger2: parameters with in=body / in=formData
@@ -313,11 +330,14 @@ def _request_schemas(
             resolved = doc.resolver.deref(node)
             if not isinstance(resolved, dict):
                 continue
-            where = str(resolved.get("in", ""))
+            where = _safe_str(resolved.get("in", ""))
             if where == "body" and isinstance(resolved.get("schema"), dict):
                 schemas.append(
                     RequestSchema(
-                        location=f"{prefix}.parameters.{resolved.get('name', 'body')}.schema",
+                        location=(
+                            f"{prefix}.parameters."
+                            f"{_safe_str(resolved.get('name', 'body'))}.schema"
+                        ),
                         schema=resolved["schema"],
                         media_type="application/json",
                     )
@@ -332,16 +352,16 @@ def build_document(raw: dict[str, Any]) -> SpecDocument:
     kind = "unknown"
     version = ""
     if openapi_value is not None:
-        version = str(openapi_value)
+        version = _safe_str(openapi_value)
         kind = "openapi3" if version.startswith("3.") else "unsupported"
     elif swagger_value is not None:
-        version = str(swagger_value)
+        version = _safe_str(swagger_value)
         kind = "swagger2" if version.startswith("2.") else "unsupported"
     doc = SpecDocument(
         raw=raw, kind=kind, version=version, title="", resolver=resolver
     )
     info = _as_dict(raw.get("info"))
-    doc.title = str(info.get("title", ""))
+    doc.title = _safe_str(info.get("title", ""))
 
     doc.security_schemes = _security_schemes(doc)
     if isinstance(raw.get("security"), list):
@@ -354,37 +374,38 @@ def build_document(raw: dict[str, Any]) -> SpecDocument:
             if isinstance(resolved, dict):
                 doc.servers.append(resolved)
     elif kind == "swagger2":
-        doc.swagger_host = str(raw.get("host", ""))
-        doc.swagger_base_path = str(raw.get("basePath", ""))
-        doc.swagger_schemes = [str(s).lower() for s in _as_list(raw.get("schemes"))]
+        doc.swagger_host = _safe_str(raw.get("host", ""))
+        doc.swagger_base_path = _safe_str(raw.get("basePath", ""))
+        doc.swagger_schemes = [_safe_str(s).lower() for s in _as_list(raw.get("schemes"))]
 
     paths = _as_dict(raw.get("paths"))
     doc.path_count = len(paths)
-    global_consumes = [str(c) for c in _as_list(raw.get("consumes"))]
+    global_consumes = [_safe_str(c) for c in _as_list(raw.get("consumes"))]
 
     def collect(items: dict[str, Any], source: str) -> None:
         for path, path_item_node in items.items():
+            path_text = _safe_str(path)
             path_item = resolver.deref(path_item_node)
             if not isinstance(path_item, dict):
                 if not isinstance(path_item_node, dict):
-                    doc.malformed_nodes.append(f"{source}.{path}")
+                    doc.malformed_nodes.append(f"{source}.{path_text}")
                 continue
             path_params = _as_list(path_item.get("parameters"))
             if kind == "openapi3":
                 for server in _as_list(path_item.get("servers")):
                     resolved = resolver.deref(server)
                     if isinstance(resolved, dict):
-                        doc.path_servers.append((f"{source}.{path}.servers", resolved))
+                        doc.path_servers.append((f"{source}.{path_text}.servers", resolved))
             for raw_method, op_node in path_item.items():
-                method = str(raw_method).strip().lower()
+                method = _safe_str(raw_method).strip().lower()
                 if method not in HTTP_METHODS:
                     continue
                 op_raw = resolver.deref(op_node)
                 if not isinstance(op_raw, dict):
                     if not isinstance(op_node, dict):
-                        doc.malformed_nodes.append(f"{source}.{path}.{method}")
+                        doc.malformed_nodes.append(f"{source}.{path_text}.{method}")
                     continue
-                prefix = f"{source}.{path}.{method}"
+                prefix = f"{source}.{path_text}.{method}"
                 params = _merge_parameters(
                     doc, path_params, _as_list(op_raw.get("parameters")), prefix
                 )
@@ -409,13 +430,15 @@ def build_document(raw: dict[str, Any]) -> SpecDocument:
                         for s in (resolver.deref(item) for item in op_raw["servers"])
                         if isinstance(s, dict)
                     ]
-                consumes = [str(c) for c in _as_list(op_raw.get("consumes"))] or global_consumes
+                consumes = (
+                    [_safe_str(c) for c in _as_list(op_raw.get("consumes"))] or global_consumes
+                )
                 responses = _as_dict(op_raw.get("responses"))
                 doc.operations.append(
                     Operation(
                         method=method,
-                        path=str(path),
-                        operation_id=str(op_raw.get("operationId", "") or ""),
+                        path=path_text,
+                        operation_id=_safe_str(op_raw.get("operationId", "") or ""),
                         deprecated=_as_bool(op_raw.get("deprecated")),
                         security_present="security" in op_raw,
                         security=(

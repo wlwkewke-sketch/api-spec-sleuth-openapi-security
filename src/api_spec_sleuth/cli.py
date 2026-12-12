@@ -162,7 +162,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             else:
                 baseline_findings = findings_from_spec(args.baseline)
                 baseline_source, baseline_kind = str(args.baseline), "spec"
-        except BaselineError as exc:
+        except (BaselineError, RecursionError) as exc:
             if output_format == "json":
                 print(format_json({
                     "tool": "api-spec-sleuth", "version": __version__, "error": str(exc),
@@ -210,7 +210,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             # A spec can smuggle lone surrogates in via JSON escapes; replace
             # unencodable code points instead of dying with a traceback.
             safe = (rendered + "\n").encode("utf-8", errors="replace").decode("utf-8")
-            Path(args.output).write_text(safe, encoding="utf-8")
+            Path(args.output).write_text(safe, encoding="utf-8", newline="\n")
         except (OSError, UnicodeError) as exc:
             print(f"error: cannot write output file: {exc}", file=sys.stderr)
             return 2
